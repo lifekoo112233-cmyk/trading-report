@@ -51,7 +51,7 @@
   main{max-width:720px;margin:0 auto;padding:18px 16px;}
 
   /* Upload zone */
-  .upload-zone{border:1.5px dashed var(--border);border-radius:10px;padding:12px 14px;margin-bottom:20px;transition:border-color .15s, background .15s;}
+  .upload-zone{border:1.5px dashed var(--border);border-radius:10px;padding:12px 14px;margin-top:20px;margin-bottom:20px;transition:border-color .15s, background .15s;}
   .upload-zone.drag{border-color:var(--amber);background:rgba(201,122,31,0.06);}
   .upload-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
   .upload-hint{color:var(--text-dim);font-size:11px;}
@@ -148,32 +148,6 @@
 </div>
 
 <main>
-
-  <div class="upload-zone" id="dropZone">
-    <div class="upload-row">
-      <button class="btn small" onclick="document.getElementById('fileInput').click()">📁 파일 선택</button>
-      <button class="btn ghost small" id="pasteToggle">붙여넣기</button>
-      <span class="row-divider"></span>
-      <button class="btn small" id="saveToGistBtn">☁️ 지금 저장</button>
-      <button class="btn ghost small" id="loadFromGistBtn">🔄 불러오기</button>
-      <button class="btn ghost small icon" id="gistSettingsToggle" title="GitHub 토큰 설정">⚙️</button>
-    </div>
-    <input type="file" id="fileInput" accept=".html,.htm,.csv,.txt">
-    <textarea class="paste-area" id="pasteArea" style="display:none;" placeholder="MT5 리포트 HTML 또는 CSV 원본을 여기에 붙여넣으세요"></textarea>
-    <div id="pasteBtnWrap" style="display:none;margin-top:8px;">
-      <button class="btn small" id="pasteParseBtn">붙여넣은 내용 분석</button>
-    </div>
-    <div class="upload-hint" style="margin-top:8px;">MT5 이력(History) → Report 저장(HTML) 또는 CSV</div>
-
-    <div id="gistSettingsPanel" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
-      <div class="api-row">
-        <input type="password" id="gistTokenInput" placeholder="GitHub Personal Access Token (gist 권한)">
-        <button class="btn small" id="saveTokenBtn">저장</button>
-      </div>
-      <div class="hint">토큰을 저장하면, 한 기기에서 업로드한 리포트를 다른 기기에서 파일 없이 바로 불러올 수 있어요. 토큰은 이 브라우저에만 저장됩니다.</div>
-    </div>
-    <div class="hint" id="gistStatus"></div>
-  </div>
 
   <div class="view-tabs" id="viewTabs" style="display:none;">
     <button class="toggle-btn active" data-view="performance">📈 성과 리포트</button>
@@ -317,7 +291,34 @@
   </div>
 
   <div class="empty-state" id="emptyState">
-    아직 데이터가 없습니다. 위에서 히스토리 파일을 업로드해주세요.
+    아직 데이터가 없습니다. 아래에서 히스토리 파일을 업로드해주세요.
+  </div>
+
+
+  <div class="upload-zone" id="dropZone">
+    <div class="upload-row">
+      <button class="btn small" onclick="document.getElementById('fileInput').click()">📁 파일 선택</button>
+      <button class="btn ghost small" id="pasteToggle">붙여넣기</button>
+      <span class="row-divider"></span>
+      <button class="btn small" id="saveToGistBtn">☁️ 지금 저장</button>
+      <button class="btn ghost small" id="loadFromGistBtn">🔄 불러오기</button>
+      <button class="btn ghost small icon" id="gistSettingsToggle" title="GitHub 토큰 설정">⚙️</button>
+    </div>
+    <input type="file" id="fileInput" accept=".html,.htm,.csv,.txt">
+    <textarea class="paste-area" id="pasteArea" style="display:none;" placeholder="MT5 리포트 HTML 또는 CSV 원본을 여기에 붙여넣으세요"></textarea>
+    <div id="pasteBtnWrap" style="display:none;margin-top:8px;">
+      <button class="btn small" id="pasteParseBtn">붙여넣은 내용 분석</button>
+    </div>
+    <div class="upload-hint" style="margin-top:8px;">MT5 이력(History) → Report 저장(HTML) 또는 CSV</div>
+
+    <div id="gistSettingsPanel" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+      <div class="api-row">
+        <input type="password" id="gistTokenInput" placeholder="GitHub Personal Access Token (gist 권한)">
+        <button class="btn small" id="saveTokenBtn">저장</button>
+      </div>
+      <div class="hint">토큰을 저장하면, 한 기기에서 업로드한 리포트를 다른 기기에서 파일 없이 바로 불러올 수 있어요. 토큰은 이 브라우저에만 저장됩니다.</div>
+    </div>
+    <div class="hint" id="gistStatus"></div>
   </div>
 
 </main>
