@@ -168,7 +168,7 @@
 
     <div class="card">
       <h2>자산 곡선 (Equity Curve)</h2>
-      <div class="chart-wrap"><canvas id="equityCanvas" height="180"></canvas></div>
+      <div class="chart-wrap"><canvas id="equityCanvas" height="200"></canvas></div>
     </div>
 
     <div class="card">
@@ -1376,7 +1376,8 @@
   function drawEquityCurve(curve, times){
     const canvas = document.getElementById('equityCanvas');
     const dpr = window.devicePixelRatio || 1;
-    const w = canvas.clientWidth, h = 180;
+    const w = canvas.clientWidth, h = 200;
+    canvas.style.height = h + 'px';
     canvas.width = w*dpr; canvas.height = h*dpr;
     const ctx = canvas.getContext('2d');
     ctx.scale(dpr,dpr);
@@ -1389,13 +1390,81 @@
       return;
     }
 
-    const padTop = 8, padBottom = 18, padSide = 8;
-    const chartH = h - padTop - padBottom;
-    const min = Math.min(0, ...curve), max = Math.max(0, ...curve);
+    // 세로축 눈금: 보기 좋은 간격(1·2·5 × 10^n)으로 4~6개 정도
+    const rawMin = Math.min(0, ...curve), rawMax = Math.max(0, ...curve);
+    const niceStep = span => {
+      const rough = span / 5;
+      const mag = Math.pow(10, Math.floor(Math.log10(rough || 1)));
+      const r = rough / mag;
+      return (r <= 1 ? 1 : r <= 2 ? 2 : r <= 5 ? 5 : 10) * mag;
+    };
+    const step = niceStep(rawMax - rawMin);
+    const min = Math.floor(rawMin / step) * step;
+    const max = Math.ceil(rawMax / step) * step;
     const range = (max-min) || 1;
-    const x = i => padSide + (i/(curve.length-1)) * (w-padSide*2);
+    const fmtAxis = v => {
+      const a = Math.abs(v);
+      const str = a >= 1000 ? (a/1000).toFixed(a % 1000 === 0 ? 0 : 1) + 'k' : String(Math.round(a));
+      return (v < 0 ? '-$' : '$') + str;
+    };
+
+    ctx.font = '9px monospace';
+    let labelW = 0;
+    for(let v=min; v<=max+step/2; v+=step) labelW = Math.max(labelW, ctx.measureText(fmtAxis(v)).width);
+    const padTop = 8, padBottom = 18, padLeft = Math.ceil(labelW) + 8, padRight = 8;
+    const chartH = h - padTop - padBottom;
+    const chartW = w - padLeft - padRight;
+
+    // 가로축은 거래 순서가 아니라 실제 시간 기준 — 거래가 적은 최근 달도 제 폭을 갖는다
+    const useTime = times && times.length === curve.length;
+    const t0 = useTime ? times[0].getTime() : 0;
+    const t1 = useTime ? times[times.length-1].getTime() : 1;
+    const span = (t1 - t0) || 1;
+    const x = i => padLeft + (useTime ? (times[i].getTime()-t0)/span : i/(curve.length-1)) * chartW;
+    const xOfTime = ms => padLeft + ((ms - t0)/span) * chartW;
     const y = v => padTop + chartH - ((v-min)/range)*chartH;
 
+    // 가로 눈금선 + 금액
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for(let v=min; v<=max+step/2; v+=step){
+      const yy = Math.round(y(v)) + 0.5;
+      const isZero = Math.abs(v) < step/1000;
+      ctx.strokeStyle = isZero ? 'rgba(24,36,34,0.28)' : 'rgba(24,36,34,0.09)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash(isZero ? [] : [3,3]);
+      ctx.beginPath();
+      ctx.moveTo(padLeft, yy); ctx.lineTo(w-padRight, yy);
+      ctx.stroke();
+      ctx.fillStyle = '#687975';
+      ctx.fillText(fmtAxis(isZero ? 0 : v), padLeft-4, yy);
+    }
+    ctx.setLineDash([]);
+    ctx.textBaseline = 'alphabetic';
+
+    // 월 눈금 (시간 기준). 간격이 좁으면 2·3·6개월마다 표시
+    if(useTime){
+      const first = new Date(times[0].getFullYear(), times[0].getMonth()+1, 1);
+      const months = [];
+      for(let d=new Date(first); d.getTime()<=t1; d=new Date(d.getFullYear(), d.getMonth()+1, 1)) months.push(d);
+      const pxPerMonth = months.length > 1 ? (xOfTime(months[1].getTime()) - xOfTime(months[0].getTime())) : chartW;
+      const every = [1,2,3,6,12].find(n => pxPerMonth*n >= 34) || 12;
+      ctx.textAlign = 'center';
+      months.forEach(d=>{
+        if(d.getMonth() % every !== 0) return;
+        const xpos = Math.round(xOfTime(d.getTime())) + 0.5;
+        ctx.strokeStyle = 'rgba(24,36,34,0.07)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(xpos, padTop); ctx.lineTo(xpos, padTop+chartH);
+        ctx.stroke();
+        ctx.fillStyle = '#687975';
+        const label = d.getMonth() === 0 ? `'${String(d.getFullYear()).slice(2)}.1` : `${d.getMonth()+1}월`;
+        ctx.fillText(label, xpos, h-4);
+      });
+    }
+
+    // 곡선
     const finalUp = curve[curve.length-1] >= 0;
     ctx.strokeStyle = finalUp ? '#1a9c5c' : '#d6483f';
     ctx.lineWidth = 1.8;
@@ -1403,46 +1472,16 @@
     curve.forEach((v,i)=>{ i===0 ? ctx.moveTo(x(i),y(v)) : ctx.lineTo(x(i),y(v)); });
     ctx.stroke();
 
-    // fill
-    const grad = ctx.createLinearGradient(0,0,0,h);
+    // 채우기 (0선 기준)
+    const grad = ctx.createLinearGradient(0,padTop,0,padTop+chartH);
     grad.addColorStop(0, finalUp ? 'rgba(26,156,92,0.16)' : 'rgba(214,72,63,0.16)');
     grad.addColorStop(1, 'rgba(244,247,246,0)');
-    ctx.lineTo(x(curve.length-1), y(min));
-    ctx.lineTo(x(0), y(min));
+    ctx.lineTo(x(curve.length-1), y(0));
+    ctx.lineTo(x(0), y(0));
     ctx.closePath();
     ctx.fillStyle = grad;
     ctx.fill();
-
-    // zero line
-    if(min < 0 && max > 0){
-      ctx.strokeStyle = 'rgba(24,36,34,0.15)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(padSide, y(0)); ctx.lineTo(w-padSide, y(0));
-      ctx.stroke();
-    }
-
-    // month tick marks along the x-axis, so the curve reads as an actual timeline
-    if(times && times.length === curve.length){
-      let prevMonth = null, lastLabelX = -999;
-      times.forEach((t,i)=>{
-        const mkey = `${t.getFullYear()}-${t.getMonth()}`;
-        if(mkey === prevMonth) return;
-        prevMonth = mkey;
-        const xpos = x(i);
-        if(xpos - lastLabelX < 26) return; // avoid crowding when months are close together
-        lastLabelX = xpos;
-        ctx.strokeStyle = 'rgba(24,36,34,0.08)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(xpos, padTop); ctx.lineTo(xpos, padTop+chartH);
-        ctx.stroke();
-        ctx.fillStyle = '#687975';
-        ctx.font = '9px monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText(`${t.getMonth()+1}월`, xpos+2, h-4);
-      });
-    }
+    ctx.textAlign = 'left';
   }
 
   function periodAxisLabel(grouping, key, repDate){
