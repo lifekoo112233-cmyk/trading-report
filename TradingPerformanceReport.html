@@ -168,7 +168,9 @@
 
     <div class="card">
       <h2>자산 곡선 (Equity Curve)</h2>
+      <div class="chart-legend" id="equityLegend"></div>
       <div class="chart-wrap"><canvas id="equityCanvas" height="200"></canvas></div>
+      <div class="hint" id="equityHint" style="display:none;">잔고 = 거래손익 + 입금 + 출금 + 프로모션 (열린 포지션의 평가손익은 제외)</div>
     </div>
 
     <div class="card">
@@ -932,7 +934,7 @@
 
   let lastCurveData = null;
   function drawPerformanceCharts(){
-    if(lastCurveData) drawEquityCurve(lastCurveData.curve, lastCurveData.times);
+    if(lastCurveData) drawEquityCurve(lastCurveData.curve, lastCurveData.times, buildBalanceSeries());
     renderPeriodView();
     renderSymbolChart();
   }
@@ -1373,7 +1375,18 @@
       `).join('');
   }
 
-  function drawEquityCurve(curve, times){
+  // 잔고 곡선: 거래손익과 입출금·프로모션을 시간순으로 합쳐 누적 (평가손익 제외)
+  function buildBalanceSeries(){
+    const flows = (lastCashFlows || []).filter(f=>f.time && !isNaN(f.time.getTime()));
+    if(!flows.length) return null;
+    const events = trades.map(t=>({ t:t.time.getTime(), v:t.profit }))
+      .concat(flows.map(f=>({ t:f.time.getTime(), v:f.amount })))
+      .sort((a,b)=>a.t-b.t);
+    let bal = 0;
+    return events.map(e=>{ bal += e.v; return { t:e.t, v:bal }; });
+  }
+
+  function drawEquityCurve(curve, times, balance){
     const canvas = document.getElementById('equityCanvas');
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth, h = 200;
@@ -1383,15 +1396,34 @@
     ctx.scale(dpr,dpr);
     ctx.clearRect(0,0,w,h);
 
+    const legend = document.getElementById('equityLegend');
+    const hint = document.getElementById('equityHint');
+
     if(curve.length < 2){
+      if(legend) legend.innerHTML = '';
       ctx.fillStyle = '#687975';
       ctx.font = '12px monospace';
       ctx.fillText('데이터가 부족합니다', 10, h/2);
       return;
     }
 
-    // 세로축 눈금: 보기 좋은 간격(1·2·5 × 10^n)으로 4~6개 정도
-    const rawMin = Math.min(0, ...curve), rawMax = Math.max(0, ...curve);
+    const useTime = times && times.length === curve.length;
+    const hasBal = useTime && balance && balance.length > 1;
+    const finalUp = curve[curve.length-1] >= 0;
+    const pnlColor = finalUp ? '#1a9c5c' : '#d6483f';
+    const balColor = '#3b6fd6';
+
+    if(legend){
+      legend.innerHTML = `<span><i style="background:${pnlColor}"></i>누적 거래손익 <b style="color:${pnlColor}">${fmtUsd(curve[curve.length-1])}</b></span>` +
+        (hasBal ? `<span><i style="background:${balColor}"></i>잔고 <b style="color:${balColor}">${fmtUsd(balance[balance.length-1].v)}</b></span>` : '');
+    }
+    if(hint) hint.style.display = hasBal ? 'block' : 'none';
+
+    // 세로축 범위: 두 선을 모두 담도록
+    let rawMin = Math.min(0, ...curve), rawMax = Math.max(0, ...curve);
+    if(hasBal){
+      balance.forEach(p=>{ if(p.v < rawMin) rawMin = p.v; if(p.v > rawMax) rawMax = p.v; });
+    }
     const niceStep = span => {
       const rough = span / 5;
       const mag = Math.pow(10, Math.floor(Math.log10(rough || 1)));
@@ -1415,13 +1447,13 @@
     const chartH = h - padTop - padBottom;
     const chartW = w - padLeft - padRight;
 
-    // 가로축은 거래 순서가 아니라 실제 시간 기준 — 거래가 적은 최근 달도 제 폭을 갖는다
-    const useTime = times && times.length === curve.length;
-    const t0 = useTime ? times[0].getTime() : 0;
-    const t1 = useTime ? times[times.length-1].getTime() : 1;
+    // 가로축은 실제 시간 기준 (두 선 중 더 이른/늦은 시점까지)
+    let t0 = useTime ? times[0].getTime() : 0;
+    let t1 = useTime ? times[times.length-1].getTime() : 1;
+    if(hasBal){ t0 = Math.min(t0, balance[0].t); t1 = Math.max(t1, balance[balance.length-1].t); }
     const span = (t1 - t0) || 1;
-    const x = i => padLeft + (useTime ? (times[i].getTime()-t0)/span : i/(curve.length-1)) * chartW;
     const xOfTime = ms => padLeft + ((ms - t0)/span) * chartW;
+    const x = i => useTime ? xOfTime(times[i].getTime()) : padLeft + (i/(curve.length-1)) * chartW;
     const y = v => padTop + chartH - ((v-min)/range)*chartH;
 
     // 가로 눈금선 + 금액
@@ -1444,7 +1476,8 @@
 
     // 월 눈금 (시간 기준). 간격이 좁으면 2·3·6개월마다 표시
     if(useTime){
-      const first = new Date(times[0].getFullYear(), times[0].getMonth()+1, 1);
+      const s0 = new Date(t0);
+      const first = new Date(s0.getFullYear(), s0.getMonth()+1, 1);
       const months = [];
       for(let d=new Date(first); d.getTime()<=t1; d=new Date(d.getFullYear(), d.getMonth()+1, 1)) months.push(d);
       const pxPerMonth = months.length > 1 ? (xOfTime(months[1].getTime()) - xOfTime(months[0].getTime())) : chartW;
@@ -1464,24 +1497,41 @@
       });
     }
 
-    // 곡선
-    const finalUp = curve[curve.length-1] >= 0;
-    ctx.strokeStyle = finalUp ? '#1a9c5c' : '#d6483f';
+    // 누적 거래손익 곡선 + 채우기
+    ctx.strokeStyle = pnlColor;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     curve.forEach((v,i)=>{ i===0 ? ctx.moveTo(x(i),y(v)) : ctx.lineTo(x(i),y(v)); });
     ctx.stroke();
 
-    // 채우기 (0선 기준)
     const grad = ctx.createLinearGradient(0,padTop,0,padTop+chartH);
-    grad.addColorStop(0, finalUp ? 'rgba(26,156,92,0.16)' : 'rgba(214,72,63,0.16)');
+    grad.addColorStop(0, finalUp ? 'rgba(26,156,92,0.14)' : 'rgba(214,72,63,0.14)');
     grad.addColorStop(1, 'rgba(244,247,246,0)');
     ctx.lineTo(x(curve.length-1), y(0));
     ctx.lineTo(x(0), y(0));
     ctx.closePath();
     ctx.fillStyle = grad;
     ctx.fill();
+
+    // 잔고 곡선 (계단형: 입출금이 들어온 순간 수직으로 바뀜)
+    if(hasBal){
+      ctx.strokeStyle = balColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      let prevY = null;
+      balance.forEach((p,i)=>{
+        const xx = xOfTime(p.t), yy = y(p.v);
+        if(i === 0){ ctx.moveTo(xx, y(0)); ctx.lineTo(xx, yy); }
+        else { ctx.lineTo(xx, prevY); ctx.lineTo(xx, yy); }
+        prevY = yy;
+      });
+      ctx.stroke();
+    }
     ctx.textAlign = 'left';
+  }
+
+  function fmtUsd(v){
+    return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
   }
 
   function periodAxisLabel(grouping, key, repDate){
