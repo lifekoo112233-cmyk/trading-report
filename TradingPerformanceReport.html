@@ -446,6 +446,7 @@
   }
 
   let lastOfficialSummary = null;
+  let pendingLocalUpload = false; // 파일을 올렸지만 아직 Gist에 저장 안 한 상태
   let lastCashFlows = [];
   let lastStats = null;
 
@@ -464,7 +465,12 @@
       return;
     }
     trades = parsed.sort((a,b)=>a.time-b.time);
+    // 방금 올린 파일이 자동 불러오기(화면 복귀·2분 주기)에 덮어써지지 않도록,
+    // "지금 저장"을 누르기 전까지는 클라우드 자동 불러오기를 멈춘다.
+    pendingLocalUpload = true;
     render();
+    const gs = document.getElementById('gistStatus');
+    if(gs) gs.textContent = '📄 파일에서 불러온 데이터를 보는 중이에요. 다른 기기와 맞추려면 "☁️ 지금 저장"을 눌러주세요. (저장 전에는 클라우드 자동 불러오기가 멈춰요)';
   }
 
   // ---------- MT5 HTML report parser ----------
@@ -1779,10 +1785,14 @@
       if(liveFile){
         try{
           const liveArr = JSON.parse(liveFile.content);
-          const seen = new Set(trades.filter(t=>t.posId).map(t=>t.posId));
+          const seen = new Set(trades.filter(t=>t.posId).map(t=>String(t.posId)));
+          // 방금 MT5 파일을 올린 경우, 파일 마지막 거래 시각까지는 파일이 정답이다.
+          // 그 이후에 EA가 보낸 거래만 덧붙여서 중복 계산을 막는다.
+          const fileLast = (pendingLocalUpload && trades.length) ? trades[trades.length-1].time : null;
           const newLive = liveArr
             .map(t=>({ ...t, time: new Date(t.time) }))
-            .filter(t=> !(t.posId && seen.has(t.posId)));
+            .filter(t=> !(t.posId && seen.has(String(t.posId))))
+            .filter(t=> !fileLast || t.time > fileLast);
           if(newLive.length) trades = trades.concat(newLive).sort((a,b)=>a.time-b.time);
         }catch(e){ /* 실시간 파일이 비어있거나 손상 — 무시하고 로컬 데이터로 진행 */ }
       }
@@ -1791,10 +1801,11 @@
       if(liveCashFile){
         try{
           const liveArr = JSON.parse(liveCashFile.content);
-          const seenDeals = new Set(lastCashFlows.filter(f=>f.dealId).map(f=>f.dealId));
+          const seenDeals = new Set(lastCashFlows.filter(f=>f.dealId).map(f=>String(f.dealId)));
           const newLiveCash = liveArr
-            .filter(f=> !(f.dealId && seenDeals.has(f.dealId)))
-            .map(f=>({ dealId:f.dealId||null, time:new Date(f.time), amount:f.amount, comment:f.comment, ...classifyCashFlow(f.comment) }));
+            .filter(f=> !(f.dealId && seenDeals.has(String(f.dealId))))
+            .map(f=>({ dealId:f.dealId||null, time:new Date(f.time), amount:f.amount, comment:f.comment, ...classifyCashFlow(f.comment) }))
+            .filter(f=> !(pendingLocalUpload && trades.length) || f.time > trades[trades.length-1].time);
           if(newLiveCash.length) lastCashFlows = lastCashFlows.concat(newLiveCash);
         }catch(e){ /* 실시간 파일이 비어있거나 손상 — 무시하고 로컬 데이터로 진행 */ }
       }
@@ -1846,6 +1857,7 @@
       }
       const data = await resp.json();
       localStorage.setItem('github_gist_id', data.id);
+      pendingLocalUpload = false;
       gistStatus.textContent = `저장 완료 (${new Date().toLocaleString('ko-KR')})`;
     }catch(err){
       gistStatus.textContent = `저장 실패: ${err.message}`;
@@ -1904,6 +1916,7 @@
       const file = data.files && data.files[GIST_FILENAME];
       if(!file) throw new Error('저장된 파일을 찾을 수 없습니다');
       const payload = JSON.parse(file.content);
+      if(silent && pendingLocalUpload) return false; // 요청 도중 파일을 올렸으면 덮어쓰지 않음
       const baseTrades = payload.trades.map(t=>({ ...t, time: new Date(t.time) }));
 
       // If an EA is pushing live trades to the same gist (a separate file, since it
@@ -1915,10 +1928,10 @@
       if(liveFile){
         try{
           const liveArr = JSON.parse(liveFile.content);
-          const seen = new Set(baseTrades.filter(t=>t.posId).map(t=>t.posId));
+          const seen = new Set(baseTrades.filter(t=>t.posId).map(t=>String(t.posId)));
           const newLive = liveArr
             .map(t=>({ ...t, time: new Date(t.time) }))
-            .filter(t=> !(t.posId && seen.has(t.posId)));
+            .filter(t=> !(t.posId && seen.has(String(t.posId))));
           baseTrades.push(...newLive);
           liveCount = newLive.length;
         }catch(e){ /* malformed or empty live file — ignore, base data still loads fine */ }
@@ -1932,9 +1945,9 @@
       if(liveCashFile){
         try{
           const liveArr = JSON.parse(liveCashFile.content);
-          const seenDeals = new Set(baseCashFlows.filter(f=>f.dealId).map(f=>f.dealId));
+          const seenDeals = new Set(baseCashFlows.filter(f=>f.dealId).map(f=>String(f.dealId)));
           const newLiveCash = liveArr
-            .filter(f=> !(f.dealId && seenDeals.has(f.dealId)))
+            .filter(f=> !(f.dealId && seenDeals.has(String(f.dealId))))
             .map(f=>({ dealId:f.dealId||null, time:new Date(f.time), amount:f.amount, comment:f.comment, ...classifyCashFlow(f.comment) }));
           baseCashFlows.push(...newLiveCash);
           liveCashCount = newLiveCash.length;
@@ -1943,6 +1956,7 @@
       lastCashFlows = baseCashFlows;
 
       lastOfficialSummary = payload.officialSummary || null;
+      pendingLocalUpload = false;
       render();
       const liveParts = [];
       if(liveCount) liveParts.push(`거래 ${liveCount}건`);
@@ -1961,6 +1975,7 @@
   // On page open, if a token + gist id are already saved in this browser, load automatically
   // so the person doesn't have to re-upload the file on every device.
   if(getGistToken()) loadFromGist(true);
+  const autoReloadAllowed = () => document.visibilityState === 'visible' && getGistToken() && !pendingLocalUpload;
 
   // The page only pulls Gist data once, on open — it does NOT auto-refresh while the
   // tab just sits there, so a tab left open for hours will keep showing stale data even
@@ -1968,7 +1983,7 @@
   // tab becomes visible again (switching back to it, or unlocking the phone), so the
   // person sees up-to-date numbers without needing to tap "불러오기" every time.
   document.addEventListener('visibilitychange', () => {
-    if(document.visibilityState === 'visible' && getGistToken()) loadFromGist(true);
+    if(autoReloadAllowed()) loadFromGist(true);
   });
 
   // 탭을 백그라운드로 안 보내고 화면을 계속 켜둔 채로 보고 있으면(다른 기기에서
@@ -1976,7 +1991,7 @@
   // 2분마다 조용히 다시 불러와서, 두 기기 화면이 서로 다른 시각의 스냅샷으로
   // 오래 벌어져 있지 않도록 한다.
   setInterval(() => {
-    if(document.visibilityState === 'visible' && getGistToken()) loadFromGist(true);
+    if(autoReloadAllowed()) loadFromGist(true);
   }, 120000);
 
 })();
